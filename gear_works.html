@@ -2272,6 +2272,10 @@ class Game {
     if (this.mode === "menu") return;
     this._ensure_rebuilt();
     if (this.paused) return;
+    // Two animation frames can carry the same timestamp, giving a zero-length step.
+    // No time passes, so nothing moves. The solver divides by dt, and a single 0/0
+    // would stay in the smoothed torque readout for good.
+    if (!(dt > 0)) return;
     this._apply_drive_dynamics(dt);
     for (const t of this.tile_list) {
       if (t.is_rack()) continue;                       // racks translate (handled above)
