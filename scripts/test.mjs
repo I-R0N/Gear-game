@@ -126,6 +126,46 @@ for (const name of ["free", "puzzle", "planetary"]) {
   if (name === "planetary") check(`planetary: ring meshes engaged (${res.rings})`, res.rings >= 3);
 }
 
+// ------------------------------------------------------------ zero-length frame
+// Browsers can deliver two animation frames with the same timestamp, so update()
+// is called with dt = 0. That must be a no-op: a 0/0 here once left every torque
+// label reading "NaN" for good. Own pages, so the seeded Math.random sequence the
+// baseline depends on is not disturbed.
+console.log("\nzero-length frames");
+for (const [width, height] of [[1280, 800], [390, 844]]) {
+  const zp = await openPage(browser, { file: FILE, width, height, dpr: 1 });
+  await zp.addScriptTag({ content: preamble });
+  const boards = await zp.evaluate((scenes) => {
+    const g = window.__GW.game;
+    const list = window.__GW.LEVELS.map((l, i) => [`level "${l.name}"`, () => g.start_level(i)]);
+    // eslint-disable-next-line no-new-func
+    for (const [name, src] of scenes) list.push([`${name} scene`, new Function("return (" + src + ")")()]);
+    const KEYS = ["omega", "torque", "angle", "wind", "s"];
+    const state = () => JSON.stringify(g.tile_list.map((t) => [t.pos, ...KEYS.map((k) => String(t[k]))]));
+    return list.map(([name, build]) => {
+      build();
+      g.update(0);                                   // before the first real frame
+      for (let f = 0; f < 30; f++) g.update(1 / 60);
+      const before = state();
+      g.update(0);                                   // and in the middle of a run
+      const same = state() === before;
+      for (let f = 0; f < 30; f++) g.update(1 / 60);
+      const bad = [];
+      for (const t of g.tile_list) {
+        for (const k of KEYS) if (t[k] !== undefined && !Number.isFinite(t[k])) bad.push(`${t.label}.${k} = ${t[k]}`);
+        const lines = t.readout_lines ? t.readout_lines() : null;
+        if (lines && /NaN|Infinity/.test(lines.join(" "))) bad.push(`${t.label} label "${lines.join(" ")}"`);
+      }
+      return { name, tiles: g.tile_list.length, same, bad };
+    });
+  }, ["free", "planetary", "mechanism"].map((n) => [n, SCENES[n].build.toString()]));
+  for (const b of boards) {
+    check(`${width}px ${b.name}: zero-length frame changes nothing`, b.tiles > 0 && b.same && b.bad.length === 0,
+      `parts=${b.tiles} unchanged=${b.same} ${b.bad.slice(0, 4).join(" | ")}`);
+  }
+  await zp.close();
+}
+
 // ---------------------------------------------------------------- interaction
 // The chrome layer sits over the canvas, so every pointer path it could have
 // broken gets exercised with REAL mouse events, not synthetic calls.
